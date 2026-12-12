@@ -42,6 +42,7 @@
     display:none;max-height:32vh;overflow-y:auto}
   #bubble .who{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#d9b98a;margin-bottom:4px}
   #bubble .you{color:#cfc2b2;font-size:14px;margin-bottom:8px}
+  #bubble .voiceNote{font-size:12.5px;color:#cbb99e;margin-top:8px}
   #controls{display:flex;align-items:center;gap:12px;max-width:560px;margin:0 auto}
   #textInput{flex:1;min-width:0;height:50px;border-radius:25px;border:1px solid rgba(245,237,228,.26);
     background:rgba(24,17,12,.66);color:#f5ede4;padding:0 18px;font-size:16px;outline:none;backdrop-filter:blur(10px)}
@@ -143,11 +144,27 @@
       <span class="switch"><input type="checkbox" id="voiceOn"><span class="track"></span></span>
     </div>
 
+    <label for="voiceMode">Suara Mira</label>
+    <select id="voiceMode">
+      <option value="cloud">Cloud — halus (seperti Lily)</option>
+      <option value="device">Bawaan iPhone</option>
+    </select>
+
+    <label for="cloudVoice">Suara cloud</label>
+    <select id="cloudVoice">
+      <option value="Aoede">Aoede — ringan &amp; feminin</option>
+      <option value="Kore">Kore — tegas &amp; hangat</option>
+      <option value="Leda">Leda — muda &amp; lembut</option>
+    </select>
+
+    <label for="ttsModel">Model suara cloud</label>
+    <input id="ttsModel" type="text" autocapitalize="off" spellcheck="false">
+
     <div class="sheetBtns">
       <button class="btn ghost" id="closeSettings">Tutup</button>
       <button class="btn primary" id="saveSettings">Simpan</button>
     </div>
-    <p class="small">Default memakai Google Gemini lewat endpoint yang kompatibel dengan OpenAI. Ambil API key gratis di Google AI Studio, lalu tempel di kolom API Key di atas.</p>
+    <p class="small">Default memakai Google Gemini lewat endpoint yang kompatibel dengan OpenAI. Ambil API key gratis di Google AI Studio, lalu tempel di kolom API Key di atas. Suara cloud yang halus memakai API key yang sama; kalau gagal, Mira otomatis memakai suara bawaan iPhone.</p>
   </div>
 </div>
 
@@ -159,7 +176,10 @@
     apiKey: "",
     model: "gemini-2.5-flash",
     lang: "id-ID",
-    voiceOn: true
+    voiceOn: true,
+    voiceMode: "cloud",
+    cloudVoice: "Aoede",
+    ttsModel: "gemini-2.5-flash-preview-tts"
   };
   var SYSTEM_PROMPT = "You are Mira, a warm AI companion created by Gideon in Jakarta. " +
     "You speak like a real person in conversation: natural, kind, a little playful, never stiff or robotic. " +
@@ -221,6 +241,9 @@
     $("model").value = settings.model;
     $("lang").value = settings.lang;
     $("voiceOn").checked = !!settings.voiceOn;
+    $("voiceMode").value = settings.voiceMode === "device" ? "device" : "cloud";
+    $("cloudVoice").value = settings.cloudVoice || DEFAULTS.cloudVoice;
+    $("ttsModel").value = settings.ttsModel || DEFAULTS.ttsModel;
     if (intro) $("settingsIntro").textContent = intro;
     $("settings").classList.add("open");
   }
@@ -234,6 +257,9 @@
     settings.model = $("model").value.trim() || DEFAULTS.model;
     settings.lang = $("lang").value;
     settings.voiceOn = $("voiceOn").checked;
+    settings.voiceMode = $("voiceMode").value === "device" ? "device" : "cloud";
+    settings.cloudVoice = $("cloudVoice").value || DEFAULTS.cloudVoice;
+    settings.ttsModel = $("ttsModel").value.trim() || DEFAULTS.ttsModel;
     try { localStorage.setItem("mira_settings", JSON.stringify(settings)); } catch(e){}
     closeSettings();
     idleStatus();
@@ -267,13 +293,131 @@
   if ("speechSynthesis" in window) {
     window.speechSynthesis.onvoiceschanged = function(){ pickVoice(); };
   }
+  var cloudAudio = null, cloudUrl = null, speechToken = 0, preparingVoice = false;
+  function stopCloudAudio(){
+    if (cloudAudio) { try { cloudAudio.pause(); } catch(e){} cloudAudio = null; }
+    if (cloudUrl) { try { URL.revokeObjectURL(cloudUrl); } catch(e){} cloudUrl = null; }
+  }
   function stopSpeaking(){
+    speechToken++; // invalidate any cloud TTS still loading
+    preparingVoice = false;
+    stopCloudAudio();
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     document.body.classList.remove("speaking");
   }
+  function showVoiceNote(msg){
+    if (bubble.style.display === "block" && bubble.childNodes.length) {
+      var note = document.createElement("div");
+      note.className = "voiceNote";
+      note.textContent = msg;
+      bubble.appendChild(note);
+      bubble.scrollTop = bubble.scrollHeight;
+    } else {
+      showNote(msg);
+    }
+  }
+  function base64ToBytes(b64){
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function pcmToWavBlob(pcm, sampleRate){
+    var channels = 1, bits = 16;
+    var byteRate = sampleRate * channels * bits / 8;
+    var blockAlign = channels * bits / 8;
+    var buffer = new ArrayBuffer(44 + pcm.length);
+    var view = new DataView(buffer);
+    function writeStr(off, str){ for (var i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); }
+    writeStr(0, "RIFF"); view.setUint32(4, 36 + pcm.length, true); writeStr(8, "WAVE");
+    writeStr(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+    view.setUint16(22, channels, true); view.setUint32(24, sampleRate, true);
+    view.setUint32(28, byteRate, true); view.setUint16(32, blockAlign, true);
+    view.setUint16(34, bits, true);
+    writeStr(36, "data"); view.setUint32(40, pcm.length, true);
+    new Uint8Array(buffer, 44).set(pcm);
+    return new Blob([buffer], { type: "audio/wav" });
+  }
+  function speakCloud(text){
+    var token = ++speechToken;
+    preparingVoice = true;
+    setStatus(t("Mira sedang menyiapkan suara…", "Mira is preparing her voice…"));
+    var cleanText = text.replace(/[*#`]/g, "");
+    fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
+          encodeURIComponent(settings.ttsModel || DEFAULTS.ttsModel) + ":generateContent", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": settings.apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: cleanText }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: settings.cloudVoice || DEFAULTS.cloudVoice }
+            }
+          }
+        }
+      })
+    }).then(function(res){
+      if (!res.ok) { var err = new Error("tts-http"); err.status = res.status; throw err; }
+      return res.json();
+    }).then(function(data){
+      if (token !== speechToken) return; // stopped or superseded while loading
+      var inline = null;
+      try {
+        var parts = data.candidates[0].content.parts;
+        for (var i = 0; i < parts.length; i++)
+          if (parts[i].inlineData && parts[i].inlineData.data) { inline = parts[i].inlineData; break; }
+      } catch(e){}
+      if (!inline) throw new Error("tts-empty");
+      var rate = 24000;
+      var m = /rate=(\d+)/.exec(inline.mimeType || "");
+      if (m) rate = parseInt(m[1], 10) || 24000;
+      var blob = pcmToWavBlob(base64ToBytes(inline.data), rate);
+      stopCloudAudio();
+      cloudUrl = URL.createObjectURL(blob);
+      cloudAudio = new Audio(cloudUrl);
+      cloudAudio.onplay = function(){
+        if (token !== speechToken) return;
+        preparingVoice = false;
+        document.body.classList.add("speaking");
+        setStatus(t("Mira sedang bicara… ketuk wajahnya untuk berhenti", "Mira is speaking… tap her face to stop"));
+      };
+      cloudAudio.onended = cloudAudio.onerror = function(){
+        if (token !== speechToken) return;
+        preparingVoice = false;
+        stopCloudAudio();
+        document.body.classList.remove("speaking");
+        idleStatus();
+      };
+      var playPromise = cloudAudio.play();
+      if (playPromise && playPromise.catch) {
+        playPromise.catch(function(){ if (token === speechToken) cloudFallback(text); });
+      }
+    }).catch(function(){
+      if (token !== speechToken) return;
+      cloudFallback(text);
+    });
+  }
+  function cloudFallback(text){
+    preparingVoice = false;
+    stopCloudAudio();
+    document.body.classList.remove("speaking");
+    showVoiceNote(t("Suara cloud gagal dimuat, jadi Mira memakai suara bawaan iPhone dulu ya.",
+                    "The cloud voice failed to load, so Mira is using the built-in iPhone voice for now."));
+    speakDevice(text);
+  }
   function speak(text){
-    if (!settings.voiceOn || !("speechSynthesis" in window)) { idleStatus(); return; }
+    if (!settings.voiceOn) { idleStatus(); return; }
     stopSpeaking();
+    if (settings.voiceMode !== "device" && settings.apiKey) { speakCloud(text); return; }
+    speakDevice(text);
+  }
+  function speakDevice(text){
+    if (!("speechSynthesis" in window)) { idleStatus(); return; }
     var u = new SpeechSynthesisUtterance(text);
     u.lang = settings.lang;
     u.rate = 0.98;
@@ -291,7 +435,7 @@
     window.speechSynthesis.speak(u);
   }
   $("portraitWrap").addEventListener("click", function(){
-    if (document.body.classList.contains("speaking")) { stopSpeaking(); idleStatus(); }
+    if (document.body.classList.contains("speaking") || preparingVoice) { stopSpeaking(); idleStatus(); }
   });
 
   /* ---------- Brain ---------- */
