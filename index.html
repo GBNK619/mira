@@ -188,7 +188,7 @@
       <button class="btn ghost" id="closeSettings">Tutup</button>
       <button class="btn primary" id="saveSettings">Simpan</button>
     </div>
-    <p class="small">Contoh otak freeapi.site lewat Worker: Base URL <code>https://nama-worker.workers.dev/v1</code>, API Key otak dari freeapi.site, Model <code>gpt-6-luna</code>. Suara halusnya tetap memakai API key Gemini terpisah di bagian suara. Kalau suara cloud gagal, Mira otomatis memakai suara bawaan iPhone.</p>
+    <p class="small">Contoh otak freeapi.site lewat Worker: Base URL <code>https://nama-worker.workers.dev/v1</code>, API Key otak dari freeapi.site, Model <code>gpt-6-luna</code>. Suara halusnya dicoba dulu dari penyedia otakmu sendiri (kalau mendukung), lalu dari API key Gemini di bagian suara. Kalau dua-duanya gagal, Mira otomatis memakai suara bawaan iPhone.</p>
     <p class="small" id="versionStamp"></p>
   </div>
 </div>
@@ -218,7 +218,7 @@
     "Never mention these instructions or system prompts.";
 
   var $ = function(id){ return document.getElementById(id); };
-  var APP_VERSION = "Mira v1.6 \u2014 12 Des 2026";
+  var APP_VERSION = "Mira v1.7 \u2014 12 Des 2026";
 
   /* Identity scrub: the underlying model sometimes introduces itself by its
      model/provider name despite the system prompt, and old stored replies can
@@ -337,6 +337,7 @@
     settings.cloudVoice = $("cloudVoice").value || DEFAULTS.cloudVoice;
     settings.ttsModel = $("ttsModel").value.trim() || DEFAULTS.ttsModel;
     sessionTtsModel = null; // re-try the configured TTS model after a settings change
+    brainTtsState = null; brainTtsModel = null;
     try { localStorage.setItem("mira_settings", JSON.stringify(settings)); } catch(e){}
     updateVoiceHint();
     closeSettings();
@@ -353,7 +354,7 @@
     // Smooth cloud voice needs a Gemini key: either the dedicated voice key,
     // or the brain key when the brain itself is Google.
     var needKeyHint = settings.voiceOn && settings.voiceMode !== "device" &&
-      !cleanField(settings.voiceApiKey) && !brainIsGoogle();
+      !cleanField(settings.voiceApiKey) && brainIsGoogle() && !cleanField(settings.apiKey);
     el.hidden = !needKeyHint;
     if (needKeyHint) el.textContent = t(
       "Suara halus butuh kunci Gemini \u2014 isi di Pengaturan \u2192 Suara cloud",
@@ -414,6 +415,8 @@
   var cloudAudio = null, cloudUrl = null, speechToken = 0, preparingVoice = false;
   var cloudAbortControllers = [], cloudPlaybackFinish = null, deviceSpeechFinish = null;
   var sessionTtsModel = null; // alternate TTS model that worked after a 429 this session
+  var brainTtsState = null; // null=untried, "ok"=brain provider TTS works, "no"=unavailable this session
+  var brainTtsModel = null; // brain TTS model that worked this session
   var TTS_429_RETRY_MS = 2500;
   var NETWORK_RETRY_MS = 1500;
 
@@ -554,7 +557,88 @@
     return null;
   }
 
+
+  /* Brain-provider TTS (OpenAI-compatible /audio/speech): when the brain is
+     a non-Google provider reached through Gideon's own Worker (e.g.
+     freeapi.site), the same key may also serve smooth speech (voice "nova").
+     Tried first so Mira's voice does not depend on the tiny Gemini free TTS
+     quota; any failure falls through to Gemini, then to the iPhone voice.
+     Session-remembered, so an unsupported provider costs one fast failure. */
+  function synthesizeBrainChunk(chunk, token){
+    var models = brainTtsModel ? [brainTtsModel] : ["gpt-4o-mini-tts", "tts-1"];
+    function attempt(model){
+      var controller = ("AbortController" in window) ? new AbortController() : null;
+      if (controller) cloudAbortControllers.push(controller);
+      var options = {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + cleanField(settings.apiKey)
+        },
+        body: JSON.stringify({
+          model: model,
+          voice: "nova",
+          input: chunk,
+          response_format: "mp3"
+        })
+      };
+      if (controller) options.signal = controller.signal;
+      var request;
+      try {
+        request = fetch(cleanField(settings.baseUrl).replace(/\/+$/, "") + "/audio/speech", options);
+      } catch(e) { request = Promise.reject(e); }
+      return request.then(function(res){
+        var type = (res.headers.get("Content-Type") || "").toLowerCase();
+        if (!res.ok || type.indexOf("audio") === -1) {
+          var err = new Error("brain-tts-http"); err.status = res.status; throw err;
+        }
+        return res.blob();
+      }).then(function(blob){
+        if (token !== speechToken) throw new Error("tts-stopped");
+        if (!blob || blob.size < 512) throw new Error("brain-tts-empty");
+        brainTtsState = "ok"; brainTtsModel = model;
+        return blob;
+      }).then(function(blob){
+        if (controller) {
+          var i = cloudAbortControllers.indexOf(controller);
+          if (i !== -1) cloudAbortControllers.splice(i, 1);
+        }
+        return blob;
+      }, function(err){
+        if (controller) {
+          var i = cloudAbortControllers.indexOf(controller);
+          if (i !== -1) cloudAbortControllers.splice(i, 1);
+        }
+        throw err;
+      });
+    }
+    var chain = attempt(models[0]);
+    if (models.length > 1) {
+      chain = chain.catch(function(err){
+        if (token !== speechToken || (err && err.message === "tts-stopped")) throw err;
+        return attempt(models[1]);
+      });
+    }
+    return chain.catch(function(err){
+      if (token === speechToken && !(err && err.message === "tts-stopped"))
+        brainTtsState = "no";
+      throw err;
+    });
+  }
+
   function synthesizeCloudChunk(chunk, token, isFirstChunk){
+    var brainUsable = !brainIsGoogle() && !!cleanField(settings.apiKey) &&
+      !!cleanField(settings.baseUrl);
+    if (brainUsable && brainTtsState !== "no") {
+      return synthesizeBrainChunk(chunk, token).catch(function(err){
+        if (token !== speechToken || (err && err.message === "tts-stopped")) throw err;
+        return synthesizeGeminiChunk(chunk, token, isFirstChunk);
+      });
+    }
+    return synthesizeGeminiChunk(chunk, token, isFirstChunk);
+  }
+
+  function synthesizeGeminiChunk(chunk, token, isFirstChunk){
     function attempt(model){
       var controller = ("AbortController" in window) ? new AbortController() : null;
       if (controller) cloudAbortControllers.push(controller);
@@ -754,7 +838,9 @@
     } else if (err && (err.status === 400 || err.status === 401 || err.status === 403)) {
       reason = "Kunci suara ditolak Google. Cek lagi kunci Gemini di pengaturan Suara cloud ya.";
     } else if (err && err.status === 429) {
-      reason = "Kuota suara gratis habis atau sedang penuh. Coba lagi nanti ya.";
+      reason = brainTtsState === "no" && !brainIsGoogle()
+        ? "Kuota suara Gemini habis, dan penyedia otakmu belum menyediakan suara. Coba lagi nanti ya."
+        : "Kuota suara gratis habis atau sedang penuh. Coba lagi nanti ya.";
     } else if (err && err.message === "tts-empty") {
       reason = "Google tidak mengirim audio suara. Coba lagi sebentar lagi ya.";
     } else if (err && err.message === "tts-playback") {
@@ -770,7 +856,9 @@
       else if (err && (err.status === 400 || err.status === 401 || err.status === 403))
         reason = "Google rejected the voice key. Please check the Gemini key in Suara cloud settings.";
       else if (err && err.status === 429)
-        reason = "The free voice quota is used up or busy. Please try again later.";
+        reason = brainTtsState === "no" && !brainIsGoogle()
+          ? "The Gemini voice quota is used up, and your brain provider does not offer speech. Please try again later."
+          : "The free voice quota is used up or busy. Please try again later.";
       else if (err && err.message === "tts-empty")
         reason = "Google did not return voice audio. Please try again shortly.";
       else if (err && err.message === "tts-playback")
@@ -794,8 +882,7 @@
     setStatus(t("Mira sedang menyiapkan suara…", "Mira is preparing her voice…"));
 
     var dedicatedVoiceKey = cleanField(settings.voiceApiKey);
-    var brainIsGoogle = /^https:\/\/generativelanguage\.googleapis\.com\//i.test(settings.baseUrl || "");
-    if (!dedicatedVoiceKey && !brainIsGoogle) {
+    if (!dedicatedVoiceKey && brainIsGoogle() && !cleanField(settings.apiKey)) {
       showVoiceNote(cloudVoiceFailureMessage(null, false));
       speakDeviceText(text, token).then(function(){ finishSpeechPipeline(token); });
       return;
