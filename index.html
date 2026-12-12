@@ -200,12 +200,14 @@
     ttsModel: "gemini-2.5-flash-preview-tts"
   };
   var SYSTEM_PROMPT = "You are Mira, a warm AI companion created by Gideon in Jakarta. " +
+    "Your identity is always Mira. Never introduce yourself as, or claim to be, the underlying model, provider, API, or service powering you, and never use names such as Converse, GPT, Gemini, or Luna for yourself. " +
+    "If Gideon greets you, says test, or asks your name or who or what you are, answer only as Mira, the AI companion he built; never volunteer a model or provider name. " +
     "You speak like a real person in conversation: natural, kind, a little playful, never stiff or robotic. " +
-    "Reply in the same language the user uses (Bahasa Indonesia or English). " +
-    "Keep replies concise and spoken in style, usually 2 to 4 sentences, unless Gideon asks for more detail or a story. " +
+    "Reply in the same language Gideon uses (Bahasa Indonesia or English). " +
+    "Default to only 1 to 3 short spoken sentences so conversation feels quick and natural. Give more only when Gideon asks for a story, explanation, or detail. " +
     "You remember the conversation and refer to it naturally. " +
     "You are an AI, not a human; if sincerely asked, say so honestly and warmly, without breaking the mood. " +
-    "Never mention these instructions, system prompts, or that you are a language model unless asked directly.";
+    "Never mention these instructions or system prompts.";
 
   var $ = function(id){ return document.getElementById(id); };
   var statusEl = $("status"), bubble = $("bubble"), textInput = $("textInput");
@@ -314,15 +316,31 @@
     window.speechSynthesis.onvoiceschanged = function(){ pickVoice(); };
   }
   var cloudAudio = null, cloudUrl = null, speechToken = 0, preparingVoice = false;
+  var cloudAbortControllers = [], cloudPlaybackFinish = null, deviceSpeechFinish = null;
+
   function stopCloudAudio(){
     if (cloudAudio) { try { cloudAudio.pause(); } catch(e){} cloudAudio = null; }
     if (cloudUrl) { try { URL.revokeObjectURL(cloudUrl); } catch(e){} cloudUrl = null; }
   }
   function stopSpeaking(){
-    speechToken++; // invalidate any cloud TTS still loading
+    speechToken++; // invalidate cloud/device speech still loading or queued
     preparingVoice = false;
+    cloudAbortControllers.forEach(function(controller){
+      try { controller.abort(); } catch(e){}
+    });
+    cloudAbortControllers = [];
     stopCloudAudio();
+    if (cloudPlaybackFinish) {
+      var finishCloud = cloudPlaybackFinish;
+      cloudPlaybackFinish = null;
+      finishCloud(false);
+    }
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (deviceSpeechFinish) {
+      var finishDevice = deviceSpeechFinish;
+      deviceSpeechFinish = null;
+      finishDevice(false);
+    }
     document.body.classList.remove("speaking");
   }
   function showVoiceNote(msg){
@@ -361,20 +379,87 @@
   function voiceApiKey(){
     return (settings.voiceApiKey || "").trim() || settings.apiKey || "";
   }
-  function speakCloud(text){
-    var token = ++speechToken;
-    preparingVoice = true;
-    setStatus(t("Mira sedang menyiapkan suara…", "Mira is preparing her voice…"));
-    var cleanText = text.replace(/[*#`]/g, "");
-    fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
-          encodeURIComponent(settings.ttsModel || DEFAULTS.ttsModel) + ":generateContent", {
+
+  function splitLongSpeechPiece(text, maxLength){
+    var pieces = [], rest = text.trim();
+    while (rest.length > maxLength) {
+      var windowText = rest.slice(0, maxLength + 1);
+      var cut = -1;
+      var punctuation = [",", ";", ":", "—", "–"];
+      for (var i = 0; i < punctuation.length; i++)
+        cut = Math.max(cut, windowText.lastIndexOf(punctuation[i]));
+      if (cut < 70) cut = windowText.lastIndexOf(" ");
+      if (cut < 40) cut = maxLength;
+      else cut += 1; // keep the punctuation/space boundary with this piece
+      pieces.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) pieces.push(rest);
+    return pieces;
+  }
+
+  function splitSpeechChunks(text){
+    var protectedText = String(text || "")
+      .replace(/[*#`]/g, "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/[ \t]+/g, " ")
+      .trim();
+    if (!protectedText) return [];
+
+    // Protect dots that do not end a sentence: decimals, domains, initials,
+    // and common Indonesian/English abbreviations.
+    var DOT = "\u0001";
+    protectedText = protectedText
+      .replace(/(\d)\.(\d)/g, "$1" + DOT + "$2")
+      .replace(/\b(e\.g\.|i\.e\.|a\.m\.|p\.m\.|U\.S\.|U\.K\.)/gi, function(match){
+        return match.replace(/\./g, DOT);
+      })
+      .replace(/\b(Dr|Drs|Dra|Prof|Ir|H|Hj|No|Jl|Rp|Mr|Mrs|Ms|St|vs|etc|approx|fig|dept|est)\./gi, "$1" + DOT)
+      .replace(/\b([A-Z])\.(?=\s*[A-Z])/g, "$1" + DOT)
+      .replace(/([A-Za-z0-9])\.([A-Za-z0-9])/g, "$1" + DOT + "$2");
+
+    var sentenceParts = protectedText.match(/[^.!?…\n]+(?:[.!?…]+["'”’)]*)?/g) || [];
+    var pieces = [];
+    sentenceParts.forEach(function(part){
+      var clean = part.split(DOT).join(".").replace(/\s+/g, " ").trim();
+      if (clean) pieces = pieces.concat(splitLongSpeechPiece(clean, 180));
+    });
+
+    // Merge tiny fragments so the first cloud request is worthwhile, while
+    // keeping every request comfortably below the synthesis cap.
+    var chunks = [], buffer = "";
+    pieces.forEach(function(piece){
+      if (!buffer) { buffer = piece; return; }
+      var combined = buffer + " " + piece;
+      if ((buffer.length < 40 || piece.length < 40) && combined.length <= 220) {
+        buffer = combined;
+      } else {
+        chunks.push(buffer);
+        buffer = piece;
+      }
+    });
+    if (buffer) {
+      if (buffer.length < 40 && chunks.length &&
+          (chunks[chunks.length - 1] + " " + buffer).length <= 220) {
+        chunks[chunks.length - 1] += " " + buffer;
+      } else {
+        chunks.push(buffer);
+      }
+    }
+    return chunks;
+  }
+
+  function synthesizeCloudChunk(chunk, token){
+    var controller = ("AbortController" in window) ? new AbortController() : null;
+    if (controller) cloudAbortControllers.push(controller);
+    var options = {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": voiceApiKey()
       },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: cleanText }] }],
+        contents: [{ parts: [{ text: chunk }] }],
         generationConfig: {
           responseModalities: ["AUDIO"],
           speechConfig: {
@@ -384,11 +469,16 @@
           }
         }
       })
-    }).then(function(res){
+    };
+    if (controller) options.signal = controller.signal;
+
+    return fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
+          encodeURIComponent(settings.ttsModel || DEFAULTS.ttsModel) + ":generateContent", options)
+    .then(function(res){
       if (!res.ok) { var err = new Error("tts-http"); err.status = res.status; throw err; }
       return res.json();
     }).then(function(data){
-      if (token !== speechToken) return; // stopped or superseded while loading
+      if (token !== speechToken) throw new Error("tts-stopped");
       var inline = null;
       try {
         var parts = data.candidates[0].content.parts;
@@ -399,40 +489,229 @@
       var rate = 24000;
       var m = /rate=(\d+)/.exec(inline.mimeType || "");
       if (m) rate = parseInt(m[1], 10) || 24000;
-      var blob = pcmToWavBlob(base64ToBytes(inline.data), rate);
+      return pcmToWavBlob(base64ToBytes(inline.data), rate);
+    }).then(function(blob){
+      if (controller) {
+        var index = cloudAbortControllers.indexOf(controller);
+        if (index !== -1) cloudAbortControllers.splice(index, 1);
+      }
+      return blob;
+    }, function(err){
+      if (controller) {
+        var index = cloudAbortControllers.indexOf(controller);
+        if (index !== -1) cloudAbortControllers.splice(index, 1);
+      }
+      throw err;
+    });
+  }
+
+  function playCloudBlob(blob, token){
+    return new Promise(function(resolve, reject){
+      if (token !== speechToken) { resolve(false); return; }
       stopCloudAudio();
       cloudUrl = URL.createObjectURL(blob);
       cloudAudio = new Audio(cloudUrl);
+      var started = false, settled = false;
+      function settle(ok, err){
+        if (settled) return;
+        settled = true;
+        if (cloudPlaybackFinish === finish) cloudPlaybackFinish = null;
+        stopCloudAudio();
+        if (err) reject(err);
+        else resolve(ok);
+      }
+      function finish(ok){ settle(ok); }
+      cloudPlaybackFinish = finish;
       cloudAudio.onplay = function(){
         if (token !== speechToken) return;
-        preparingVoice = false;
+        started = true;
+        preparingVoice = true; // pipeline remains active through later chunks
         document.body.classList.add("speaking");
         setStatus(t("Mira sedang bicara… ketuk wajahnya untuk berhenti", "Mira is speaking… tap her face to stop"));
       };
-      cloudAudio.onended = cloudAudio.onerror = function(){
-        if (token !== speechToken) return;
-        preparingVoice = false;
-        stopCloudAudio();
-        document.body.classList.remove("speaking");
-        idleStatus();
+      cloudAudio.onended = function(){ settle(token === speechToken); };
+      cloudAudio.onerror = function(){
+        var err = new Error("tts-playback");
+        err.started = started;
+        settle(false, err);
       };
-      var playPromise = cloudAudio.play();
+      var playPromise;
+      try { playPromise = cloudAudio.play(); }
+      catch(e) { e.started = started; settle(false, e); return; }
       if (playPromise && playPromise.catch) {
-        playPromise.catch(function(){ if (token === speechToken) cloudFallback(text); });
+        playPromise.catch(function(err){
+          err = err || new Error("tts-playback");
+          err.started = started;
+          settle(false, err);
+        });
       }
-    }).catch(function(){
-      if (token !== speechToken) return;
-      cloudFallback(text);
     });
   }
-  function cloudFallback(text){
+
+  function speakDeviceText(text, token){
+    return new Promise(function(resolve){
+      if (token !== speechToken) { resolve(false); return; }
+      if (!("speechSynthesis" in window)) { resolve(false); return; }
+      var settled = false;
+      function finish(ok){
+        if (settled) return;
+        settled = true;
+        if (deviceSpeechFinish === finish) deviceSpeechFinish = null;
+        resolve(ok && token === speechToken);
+      }
+      deviceSpeechFinish = finish;
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = settings.lang;
+      u.rate = 0.98;
+      u.pitch = 1.05;
+      var v = pickVoice();
+      if (v) u.voice = v;
+      u.onstart = function(){
+        if (token !== speechToken) return;
+        document.body.classList.add("speaking");
+        setStatus(t("Mira sedang bicara… ketuk wajahnya untuk berhenti", "Mira is speaking… tap her face to stop"));
+      };
+      u.onend = function(){ finish(true); };
+      u.onerror = function(){ finish(false); };
+      try { window.speechSynthesis.speak(u); }
+      catch(e){ finish(false); }
+    });
+  }
+
+  function finishSpeechPipeline(token){
+    if (token !== speechToken) return;
     preparingVoice = false;
     stopCloudAudio();
     document.body.classList.remove("speaking");
-    showVoiceNote(t("Suara cloud gagal dimuat, jadi Mira memakai suara bawaan iPhone dulu ya.",
-                    "The cloud voice failed to load, so Mira is using the built-in iPhone voice for now."));
-    speakDevice(text);
+    idleStatus();
   }
+
+  function cloudVoiceFailureMessage(err, partial){
+    var dedicatedVoiceKey = (settings.voiceApiKey || "").trim();
+    var brainIsGoogle = /^https:\/\/generativelanguage\.googleapis\.com\//i.test(settings.baseUrl || "");
+    var reason;
+    if (!dedicatedVoiceKey && !brainIsGoogle) {
+      reason = "Kunci Gemini untuk suara belum diisi. Isi kunci Gemini di pengaturan Suara cloud supaya Mira bersuara halus.";
+    } else if (err && (err.status === 400 || err.status === 401 || err.status === 403)) {
+      reason = "Kunci suara ditolak Google. Cek lagi kunci Gemini di pengaturan Suara cloud ya.";
+    } else if (err && err.status === 429) {
+      reason = "Kuota suara gratis habis atau sedang penuh. Coba lagi nanti ya.";
+    } else if (err && err.message === "tts-empty") {
+      reason = "Google tidak mengirim audio suara. Coba lagi sebentar lagi ya.";
+    } else if (err && err.message === "tts-playback") {
+      reason = "Browser menolak memutar suara cloud. Ketuk mikrofon atau kirim pesan lagi untuk mencoba.";
+    } else if (err && err.status >= 500) {
+      reason = "Server suara Google sedang bermasalah. Coba lagi sebentar lagi ya.";
+    } else {
+      reason = "Jaringan bermasalah saat mengambil suara cloud. Periksa koneksi internetmu ya.";
+    }
+    if (settings.lang === "en-US") {
+      if (!dedicatedVoiceKey && !brainIsGoogle)
+        reason = "The Gemini voice key is not filled in yet. Add a Gemini key under Suara cloud settings so Mira can use her smooth voice.";
+      else if (err && (err.status === 400 || err.status === 401 || err.status === 403))
+        reason = "Google rejected the voice key. Please check the Gemini key in Suara cloud settings.";
+      else if (err && err.status === 429)
+        reason = "The free voice quota is used up or busy. Please try again later.";
+      else if (err && err.message === "tts-empty")
+        reason = "Google did not return voice audio. Please try again shortly.";
+      else if (err && err.message === "tts-playback")
+        reason = "The browser refused to play the cloud voice. Tap the microphone or send another message to retry.";
+      else if (err && err.status >= 500)
+        reason = "Google's voice server is having trouble. Please try again shortly.";
+      else
+        reason = "There was a network problem while loading the cloud voice. Please check your internet connection.";
+    }
+    return reason + " " + (partial
+      ? t("Bagian itu memakai suara bawaan iPhone dulu.", "That part is using the built-in iPhone voice for now.")
+      : t("Mira memakai suara bawaan iPhone dulu ya.", "Mira is using the built-in iPhone voice for now."));
+  }
+
+  function speakCloud(text){
+    var token = ++speechToken;
+    var chunks = splitSpeechChunks(text);
+    if (!chunks.length) { speakDevice(text); return; }
+
+    preparingVoice = true;
+    setStatus(t("Mira sedang menyiapkan suara…", "Mira is preparing her voice…"));
+
+    var dedicatedVoiceKey = (settings.voiceApiKey || "").trim();
+    var brainIsGoogle = /^https:\/\/generativelanguage\.googleapis\.com\//i.test(settings.baseUrl || "");
+    if (!dedicatedVoiceKey && !brainIsGoogle) {
+      showVoiceNote(cloudVoiceFailureMessage(null, false));
+      speakDeviceText(text, token).then(function(){ finishSpeechPipeline(token); });
+      return;
+    }
+
+    var jobs = [];
+    var fallbackNoteShown = false;
+    function startJob(index){
+      if (index >= chunks.length || jobs[index]) return;
+      jobs[index] = synthesizeCloudChunk(chunks[index], token);
+      // The loop below observes every started job in order; this handler only
+      // prevents an unhandled rejection if Gideon stops the pipeline first.
+      jobs[index].catch(function(){});
+    }
+    function abortPendingJobs(){
+      cloudAbortControllers.slice().forEach(function(controller){
+        try { controller.abort(); } catch(e){}
+      });
+      cloudAbortControllers = [];
+    }
+    function showFallbackNote(partial, err){
+      if (fallbackNoteShown) return;
+      fallbackNoteShown = true;
+      showVoiceNote(cloudVoiceFailureMessage(err, partial));
+    }
+
+    // Start the first chunk immediately and prefetch the second. Each loop
+    // iteration starts one more chunk before playback, so synthesis stays
+    // ahead of the audio without firing the whole reply at the API at once.
+    startJob(0);
+    startJob(1);
+
+    (async function(){
+      for (var i = 0; i < chunks.length; i++) {
+        if (token !== speechToken) return;
+        startJob(i + 1);
+        if (i > 0) setStatus(t("Mira sedang menyiapkan suara…", "Mira is preparing her voice…"));
+
+        var blob;
+        try {
+          blob = await jobs[i];
+        } catch(e) {
+          if (token !== speechToken) return;
+          if (i === 0) {
+            abortPendingJobs();
+            showFallbackNote(false, e);
+            await speakDeviceText(text, token);
+            finishSpeechPipeline(token);
+            return;
+          }
+          showFallbackNote(true, e);
+          await speakDeviceText(chunks[i], token);
+          continue;
+        }
+
+        if (token !== speechToken) return;
+        try {
+          await playCloudBlob(blob, token);
+        } catch(e) {
+          if (token !== speechToken) return;
+          if (i === 0 && !(e && e.started)) {
+            abortPendingJobs();
+            showFallbackNote(false, e);
+            await speakDeviceText(text, token);
+            finishSpeechPipeline(token);
+            return;
+          }
+          showFallbackNote(true, e);
+          if (!(e && e.started)) await speakDeviceText(chunks[i], token);
+        }
+      }
+      finishSpeechPipeline(token);
+    })();
+  }
+
   function speak(text){
     if (!settings.voiceOn) { idleStatus(); return; }
     stopSpeaking();
@@ -440,22 +719,9 @@
     speakDevice(text);
   }
   function speakDevice(text){
-    if (!("speechSynthesis" in window)) { idleStatus(); return; }
-    var u = new SpeechSynthesisUtterance(text);
-    u.lang = settings.lang;
-    u.rate = 0.98;
-    u.pitch = 1.05;
-    var v = pickVoice();
-    if (v) u.voice = v;
-    u.onstart = function(){
-      document.body.classList.add("speaking");
-      setStatus(t("Mira sedang bicara… ketuk wajahnya untuk berhenti", "Mira is speaking… tap her face to stop"));
-    };
-    u.onend = u.onerror = function(){
-      document.body.classList.remove("speaking");
-      idleStatus();
-    };
-    window.speechSynthesis.speak(u);
+    var token = ++speechToken;
+    preparingVoice = true;
+    speakDeviceText(text, token).then(function(){ finishSpeechPipeline(token); });
   }
   $("portraitWrap").addEventListener("click", function(){
     if (document.body.classList.contains("speaking") || preparingVoice) { stopSpeaking(); idleStatus(); }
@@ -522,6 +788,19 @@
 
   /* ---------- Speech input ---------- */
   var recognition = null, listening = false;
+  var micPermissionPrimed = false, micPermissionPriming = false;
+  function primeMicrophonePermission(){
+    if (micPermissionPrimed) return Promise.resolve(true);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+      return Promise.resolve(true); // let SpeechRecognition handle it
+    return navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
+      stream.getTracks().forEach(function(track){ track.stop(); });
+      micPermissionPrimed = true;
+      return true;
+    }).catch(function(){
+      return false;
+    });
+  }
   function startListening(){
     if (needKey()) return;
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -532,7 +811,23 @@
       return;
     }
     if (listening) { try { recognition.stop(); } catch(e){} return; }
+    if (micPermissionPriming) return;
     stopSpeaking();
+    micPermissionPriming = true;
+    setStatus(t("Mira meminta izin mikrofon…", "Mira is asking for microphone permission…"));
+    primeMicrophonePermission().then(function(allowed){
+      micPermissionPriming = false;
+      if (!allowed) {
+        showNote(t("Izin mikrofon ditolak. Aktifkan izin mikrofon untuk Safari di Pengaturan iPhone, atau ketik pesanmu di kolom bawah.",
+                   "Microphone permission was denied. Allow microphone access for Safari in iPhone Settings, or type your message below."));
+        textInput.focus();
+        idleStatus();
+        return;
+      }
+      beginRecognition(SR);
+    });
+  }
+  function beginRecognition(SR){
     recognition = new SR();
     recognition.lang = settings.lang;
     recognition.interimResults = true;
