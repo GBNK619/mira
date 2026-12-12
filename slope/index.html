@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0e1411">
+<title>SlopeCalc Pangya</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #0e1411; color: #eef4ee; min-height: 100vh;
+    padding: 14px 14px 40px; max-width: 560px; margin: 0 auto;
+  }
+  h1 { font-size: 26px; margin: 6px 0 2px; letter-spacing: .5px; }
+  h1 .golf { color: #7ee2a0; }
+  .sub { color: #9db8a4; font-size: 14px; margin: 0 0 16px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab {
+    flex: 1; padding: 16px 8px; font-size: 17px; font-weight: 700; text-align: center;
+    background: #1a2620; color: #9db8a4; border: 2px solid #2a3d32; border-radius: 14px;
+    cursor: pointer; user-select: none;
+  }
+  .tab.active { background: #14532d; color: #ffffff; border-color: #22c55e; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .field { margin-bottom: 16px; }
+  label.lbl { display: block; font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+  .hint { font-size: 13px; color: #9db8a4; margin: 0 0 8px; line-height: 1.45; }
+  input[type=number], select {
+    width: 100%; padding: 16px; font-size: 24px; font-weight: 700; text-align: center;
+    background: #16211b; color: #ffffff; border: 2px solid #2a3d32; border-radius: 14px;
+    outline: none; appearance: none; -webkit-appearance: none;
+  }
+  input[type=number]:focus, select:focus { border-color: #22c55e; }
+  .row { display: flex; gap: 8px; align-items: stretch; }
+  .row > * { flex: 1; }
+  .stepper { display: flex; gap: 8px; align-items: stretch; }
+  .stepper input { flex: 1; min-width: 0; }
+  .stepbtn {
+    width: 64px; flex: 0 0 64px; font-size: 30px; font-weight: 800; line-height: 1;
+    background: #1f3328; color: #7ee2a0; border: 2px solid #2a3d32; border-radius: 14px;
+    cursor: pointer; user-select: none;
+  }
+  .stepbtn:active { background: #14532d; }
+  .seg { display: flex; gap: 8px; }
+  .seg button {
+    flex: 1; padding: 16px 4px; font-size: 17px; font-weight: 700;
+    background: #16211b; color: #9db8a4; border: 2px solid #2a3d32; border-radius: 14px;
+    cursor: pointer; user-select: none;
+  }
+  .seg button.active { background: #14532d; color: #fff; border-color: #22c55e; }
+  .seg.wrap { flex-wrap: wrap; }
+  .seg.wrap button { flex: 1 1 30%; }
+  .result {
+    background: linear-gradient(160deg, #14532d, #0f3d22);
+    border: 2px solid #22c55e; border-radius: 18px; padding: 20px 16px;
+    text-align: center; margin: 20px 0 14px;
+  }
+  .result .big { font-size: 30px; font-weight: 800; line-height: 1.25; }
+  .result .big .num { color: #fde68a; }
+  .result .second { font-size: 21px; font-weight: 700; margin-top: 10px; color: #d9f7e3; }
+  .result .detail { font-size: 14px; color: #a7d8b8; margin-top: 10px; line-height: 1.5; }
+  .reset {
+    width: 100%; padding: 15px; font-size: 17px; font-weight: 700;
+    background: transparent; color: #fca5a5; border: 2px solid #5b2b2b; border-radius: 14px;
+    cursor: pointer;
+  }
+  details {
+    background: #141f19; border: 1px solid #2a3d32; border-radius: 14px;
+    padding: 6px 14px; margin-top: 16px;
+  }
+  summary { font-size: 16px; font-weight: 700; padding: 12px 0; cursor: pointer; color: #cdeeda; }
+  details .field { margin: 12px 0; }
+  details input[type=number] { font-size: 20px; padding: 13px; }
+  .help { font-size: 14px; color: #b9d2c0; line-height: 1.6; margin: 18px 2px 0; }
+  .help b { color: #eef4ee; }
+  .ver { text-align: center; color: #5f7a68; font-size: 13px; margin-top: 26px; }
+</style>
+</head>
+<body>
+<h1><span class="golf">⛳</span> SlopeCalc Pangya</h1>
+<p class="sub">Kalkulator slope buat xpangya — pakai di HP di samping PC.</p>
+
+<div class="tabs">
+  <div class="tab active" id="tab-putt">Putting (Green)</div>
+  <div class="tab" id="tab-shot">Slope Bola (Patahan)</div>
+</div>
+
+<!-- ============ TAB 1 : PUTTING ============ -->
+<div class="panel active" id="panel-putt">
+  <div class="field">
+    <label class="lbl" for="p-jarak">Jarak ke lubang (meter)</label>
+    <p class="hint">Angka jarak yang ditampilkan game saat putting.</p>
+    <div class="stepper">
+      <button class="stepbtn" data-step="p-jarak:-1">−</button>
+      <input type="number" id="p-jarak" inputmode="decimal" step="0.5" min="0" value="10">
+      <button class="stepbtn" data-step="p-jarak:1">+</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="lbl">Bola belok ke mana?</label>
+    <p class="hint">Lihat arah aliran grid hijau: bola akan belok ke arah turunan.</p>
+    <div class="seg" id="p-arah">
+      <button data-val="-1">⬅ Kiri</button>
+      <button data-val="0" class="active">Lurus</button>
+      <button data-val="1">Kanan ➡</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="lbl">Kekuatan slope</label>
+    <p class="hint">Makin rapat &amp; cepat aliran grid-nya, makin kuat slope-nya.</p>
+    <div class="seg wrap" id="p-kuat">
+      <button data-val="0">Datar</button>
+      <button data-val="1">Ringan</button>
+      <button data-val="2" class="active">Sedang</button>
+      <button data-val="3">Kuat</button>
+      <button data-val="4.5">Sangat kuat</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="lbl" for="p-elev">Elevasi lubang (meter)</label>
+    <p class="hint">Positif = lubang lebih tinggi (naik). Negatif = lubang lebih rendah (turun). Contoh: naik 0.5, turun −0.5.</p>
+    <div class="stepper">
+      <button class="stepbtn" data-step="p-elev:-0.1">−</button>
+      <input type="number" id="p-elev" inputmode="decimal" step="0.1" value="0">
+      <button class="stepbtn" data-step="p-elev:0.1">+</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="lbl">Kecepatan green</label>
+    <div class="seg" id="p-green">
+      <button data-val="0.75">Lambat</button>
+      <button data-val="0.55" class="active">Sedang</button>
+      <button data-val="0.40">Cepat</button>
+    </div>
+  </div>
+
+  <div class="result" id="p-result"></div>
+  <button class="reset" id="p-reset">↺ Reset putting</button>
+
+  <details>
+    <summary>⚙ Kalibrasi putting</summary>
+    <div class="field">
+      <label class="lbl" for="p-cal">Faktor belok (break)</label>
+      <p class="hint">Kalau hasil hitungan beloknya kurang dari bola asli di xpangya, naikkan (maks 1.5). Kalau kebanyakan, turunkan (min 0.5). Tersimpan otomatis.</p>
+      <div class="stepper">
+        <button class="stepbtn" data-step="p-cal:-0.05">−</button>
+        <input type="number" id="p-cal" inputmode="decimal" step="0.05" min="0.5" max="1.5" value="1">
+        <button class="stepbtn" data-step="p-cal:0.05">+</button>
+      </div>
+    </div>
+  </details>
+
+  <p class="help"><b>Cara pakai:</b> isi jarak, arah belok bola, kekuatan slope, dan elevasi. Hasilnya menunjukkan titik bidik di samping lubang dan tenaga pukulan (seperti memukul jarak sekian meter di green datar). Asumsi: 1 grid ≈ 0,5 meter. Bola dihitung berhenti ±0,4 m melewati lubang kalau meleset. Tes beberapa kali di xpangya, lalu sesuaikan faktor kalibrasi sampai cocok.</p>
+</div>
+
+<!-- ============ TAB 2 : SLOPE BOLA ============ -->
+<div class="panel" id="panel-shot">
+  <div class="field">
+    <label class="lbl" for="s-jarak">Jarak target (yard)</label>
+    <p class="hint">Jarak ke pin/target yang ditampilkan game.</p>
+    <div class="stepper">
+      <button class="stepbtn" data-step="s-jarak:-5">−</button>
+      <input type="number" id="s-jarak" inputmode="decimal" step="1" min="0" value="200">
+      <button class="stepbtn" data-step="s-jarak:5">+</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="lbl" for="s-maks">Jarak maks club (yard)</label>
+    <p class="hint">Jarak penuh club yang dipakai. Drive-mu ≈ 340 yard.</p>
+    <div class="stepper">
+      <button class="stepbtn" data-step="s-maks:-5">−</button>
+      <input type="number" id="s-maks" inputmode="decimal" step="1" min="1" value="340">
+      <button class="stepbtn" data-step="s-maks:5">+</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="lbl" for="s-angin">Angin samping (m/s)</label>
+    <p class="hint">Komponen angin ke samping saja. Negatif = angin mendorong bola ke kiri, positif = ke kanan. Angin lurus dari depan/belakang isi 0.</p>
+    <div class="stepper">
+      <button class="stepbtn" data-step="s-angin:-1">−</button>
+      <input type="number" id="s-angin" inputmode="decimal" step="0.5" min="-9" max="9" value="0">
+      <button class="stepbtn" data-step="s-angin:1">+</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="lbl" for="s-elev">Elevasi target (meter)</label>
+    <p class="hint">Positif = target lebih tinggi, negatif = lebih rendah.</p>
+    <div class="stepper">
+      <button class="stepbtn" data-step="s-elev:-0.5">−</button>
+      <input type="number" id="s-elev" inputmode="decimal" step="0.5" value="0">
+      <button class="stepbtn" data-step="s-elev:0.5">+</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="lbl" for="s-patah">Patahan slope (break)</label>
+    <p class="hint">Jumlah patahan pada indikator slope bola. Negatif = patahan ke kiri, positif = ke kanan. Langkah 0,25.</p>
+    <div class="stepper">
+      <button class="stepbtn" data-step="s-patah:-0.25">−</button>
+      <input type="number" id="s-patah" inputmode="decimal" step="0.25" value="0">
+      <button class="stepbtn" data-step="s-patah:0.25">+</button>
+    </div>
+  </div>
+
+  <div class="result" id="s-result"></div>
+  <button class="reset" id="s-reset">↺ Reset slope bola</button>
+
+  <details>
+    <summary>⚙ Kalibrasi slope bola</summary>
+    <div class="field">
+      <label class="lbl" for="s-cal-slope">Faktor slope</label>
+      <p class="hint">Pengali pengaruh patahan. Naikkan kalau bola asli lebih bergeser dari hitungan. Tersimpan otomatis.</p>
+      <div class="stepper">
+        <button class="stepbtn" data-step="s-cal-slope:-0.05">−</button>
+        <input type="number" id="s-cal-slope" inputmode="decimal" step="0.05" min="0" value="1">
+        <button class="stepbtn" data-step="s-cal-slope:0.05">+</button>
+      </div>
+    </div>
+    <div class="field">
+      <label class="lbl" for="s-cal-angin">Faktor angin</label>
+      <p class="hint">Pengali pengaruh angin samping.</p>
+      <div class="stepper">
+        <button class="stepbtn" data-step="s-cal-angin:-0.05">−</button>
+        <input type="number" id="s-cal-angin" inputmode="decimal" step="0.05" min="0" value="1">
+        <button class="stepbtn" data-step="s-cal-angin:0.05">+</button>
+      </div>
+    </div>
+    <div class="field">
+      <label class="lbl" for="s-cal-elev">Faktor elevasi (yard per meter)</label>
+      <p class="hint">Berapa yard jarak tambahan untuk tiap 1 meter target lebih tinggi.</p>
+      <div class="stepper">
+        <button class="stepbtn" data-step="s-cal-elev:-0.1">−</button>
+        <input type="number" id="s-cal-elev" inputmode="decimal" step="0.1" min="0" value="1.2">
+        <button class="stepbtn" data-step="s-cal-elev:0.1">+</button>
+      </div>
+    </div>
+    <div class="field">
+      <label class="lbl" for="s-tile">Ukuran 1 tile (yard)</label>
+      <p class="hint">Asumsi awal 1 tile ≈ 1 yard. Ubah kalau tile di xpangya berbeda.</p>
+      <div class="stepper">
+        <button class="stepbtn" data-step="s-tile:-0.1">−</button>
+        <input type="number" id="s-tile" inputmode="decimal" step="0.1" min="0.1" value="1">
+        <button class="stepbtn" data-step="s-tile:0.1">+</button>
+      </div>
+    </div>
+  </details>
+
+  <p class="help"><b>Cara pakai:</b> isi jarak, angin samping, elevasi, dan patahan slope. Hasilnya menunjukkan geser bidik (tile) dan power %. Rumus memakai pendekatan komunitas Pangya (HWI): geseran angin ≈ 0,216 × (jarak/10) yard per 1 m/s, dan tiap patahan slope ≈ 0,25 × HWI. Ini pendekatan — tes di xpangya dan sesuaikan faktor kalibrasi sampai hasil hitungan cocok dengan bola aslinya.</p>
+</div>
+
+<p class="ver">SlopeCalc v1.0 — 12 Des 2026</p>
+
+<script>
+"use strict";
+var $ = function (id) { return document.getElementById(id); };
+function num(id, def) {
+  var v = parseFloat($(id).value);
+  return isNaN(v) ? def : v;
+}
+function fmt(n, dec) {
+  return n.toFixed(dec).replace(".", ",");
+}
+
+/* ---------- tabs ---------- */
+function showTab(which) {
+  $("tab-putt").classList.toggle("active", which === "putt");
+  $("tab-shot").classList.toggle("active", which === "shot");
+  $("panel-putt").classList.toggle("active", which === "putt");
+  $("panel-shot").classList.toggle("active", which === "shot");
+}
+$("tab-putt").addEventListener("click", function () { showTab("putt"); });
+$("tab-shot").addEventListener("click", function () { showTab("shot"); });
+
+/* ---------- segmented controls ---------- */
+var segState = { "p-arah": 0, "p-kuat": 2, "p-green": 0.55 };
+function initSeg(id, onChange) {
+  var box = $(id);
+  var btns = box.querySelectorAll("button");
+  btns.forEach(function (b) {
+    b.addEventListener("click", function () {
+      btns.forEach(function (x) { x.classList.remove("active"); });
+      b.classList.add("active");
+      segState[id] = parseFloat(b.getAttribute("data-val"));
+      onChange();
+    });
+  });
+}
+function setSeg(id, val) {
+  segState[id] = val;
+  $(id).querySelectorAll("button").forEach(function (b) {
+    b.classList.toggle("active", parseFloat(b.getAttribute("data-val")) === val);
+  });
+}
+
+/* ---------- steppers ---------- */
+document.querySelectorAll("[data-step]").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    var parts = btn.getAttribute("data-step").split(":");
+    var input = $(parts[0]);
+    var v = (parseFloat(input.value) || 0) + parseFloat(parts[1]);
+    v = Math.round(v * 100) / 100;
+    if (input.min !== "" && v < parseFloat(input.min)) v = parseFloat(input.min);
+    if (input.max !== "" && v > parseFloat(input.max)) v = parseFloat(input.max);
+    input.value = v;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+});
+
+/* ---------- calibration persistence ---------- */
+var CAL_IDS = ["p-cal", "s-cal-slope", "s-cal-angin", "s-cal-elev", "s-tile"];
+CAL_IDS.forEach(function (id) {
+  var saved = null;
+  try { saved = localStorage.getItem("slopecalc_" + id); } catch (e) {}
+  if (saved !== null && !isNaN(parseFloat(saved))) $(id).value = saved;
+  $(id).addEventListener("input", function () {
+    try { localStorage.setItem("slopecalc_" + id, $(id).value); } catch (e) {}
+  });
+});
+
+/* ================================================================
+   TAB 1 — PUTTING: rolling-ball break model, numeric solver
+   a_lateral = (5/7) * g * grade_side   (ball breaks downhill)
+   rolling resistance mu opposes velocity (by green speed)
+   Solve aim angle + initial speed so ball crosses hole centre
+   and would stop ~0.4 m past the hole.
+   ================================================================ */
+function simulatePutt(D, gradeSide, elev, mu, theta, v0) {
+  var g = 9.81, k = 5 / 7;
+  var ax = k * g * gradeSide;              // lateral gravity (break)
+  var ay = -k * g * (D > 0 ? elev / D : 0); // uphill gravity (elev>0 slows)
+  var x = 0, y = 0;
+  var vx = v0 * Math.sin(theta), vy = v0 * Math.cos(theta);
+  var dt = 0.002, t = 0, xCross = null;
+  while (t < 30) {
+    var sp = Math.sqrt(vx * vx + vy * vy);
+    if (sp < 0.02) break;
+    var px = x, py = y;
+    vx += (ax - mu * vx / sp) * dt;
+    vy += (ay - mu * vy / sp) * dt;
+    x += vx * dt; y += vy * dt; t += dt;
+    if (xCross === null && py < D && y >= D) {
+      var f = (D - py) / (y - py);
+      xCross = px + (x - px) * f;
+    }
+    if (y > D + 3) break;
+  }
+  return { xCross: xCross, yStop: y, xStop: x };
+}
+
+function solvePutt(D, gradeSide, elev, mu) {
+  var g = 9.81, k = 5 / 7, past = 0.4;
+  // initial speed guess from energy: roll D+past on flat + climb elev
+  var v0 = Math.sqrt(Math.max(0.01,
+    2 * mu * (D + past) + 2 * k * g * elev * (D + past) / Math.max(D, 0.1)));
+  var theta = 0;
+  for (var iter = 0; iter < 4; iter++) {
+    // bisect aim angle so ball crosses hole centre (x=0 at y=D)
+    var lo = -0.35, hi = 0.35;
+    for (var i = 0; i < 40; i++) {
+      theta = (lo + hi) / 2;
+      var r = simulatePutt(D, gradeSide, elev, mu, theta, v0);
+      if (r.xCross === null) { lo = theta; continue; } // stopped short; aim straighter (rare)
+      if (r.xCross > 0) hi = theta; else lo = theta;
+    }
+    theta = (lo + hi) / 2;
+    var res = simulatePutt(D, gradeSide, elev, mu, theta, v0);
+    // adjust speed so ball stops ~past metres beyond hole
+    var stopDist = res.yStop;
+    var target = D + past;
+    if (Math.abs(stopDist - target) < 0.02) break;
+    // energy scaling: v^2 proportional to stopping distance (approx)
+    var ratio = target / Math.max(stopDist, 0.1);
+    v0 = v0 * Math.sqrt(Math.min(Math.max(ratio, 0.5), 2));
+    // Steep downhill: gravity beats friction, ball never stops.
+    // Floor the speed at a gentle tap instead of shrinking to zero.
+    if (v0 < 0.35) { v0 = 0.35; break; }
+  }
+  var aimOffsetM = Math.tan(theta) * D;      // signed: + aim right, - aim left
+  var flatDistM = (v0 * v0) / (2 * mu);      // equivalent flat-green distance
+  return { aimOffsetM: aimOffsetM, flatDistM: flatDistM, v0: v0 };
+}
+
+function calcPutt() {
+  var D = Math.max(0, num("p-jarak", 0));
+  var arah = segState["p-arah"];            // -1 break left, +1 break right
+  var gradePct = segState["p-kuat"];        // 0 / 1 / 2 / 3 / 4.5 %
+  var elev = num("p-elev", 0);
+  var mu = segState["p-green"];
+  var cal = Math.min(1.5, Math.max(0.5, num("p-cal", 1)));
+  var box = $("p-result");
+  if (D <= 0) {
+    box.innerHTML = '<div class="big">Isi jarak dulu ya</div>';
+    return;
+  }
+  var gradeSide = arah * (gradePct / 100) * cal;
+  var s = solvePutt(D, gradeSide, elev, mu);
+  var offsetCm = Math.abs(s.aimOffsetM) * 100;
+  var grid = Math.abs(s.aimOffsetM) / 0.5;
+  var powerPct = (s.flatDistM / D) * 100;
+  var aimText;
+  if (offsetCm < 1) {
+    aimText = 'Bidik <span class="num">lurus</span> ke lubang';
+  } else {
+    var side = s.aimOffsetM < 0 ? "kiri" : "kanan";
+    aimText = 'Bidik <span class="num">' + fmt(offsetCm, 0) + ' cm ke ' + side + '</span> lubang';
+  }
+  box.innerHTML =
+    '<div class="big">' + aimText + '</div>' +
+    '<div class="second">Tenaga seperti jarak ' + fmt(s.flatDistM, 1) + ' m (' + fmt(powerPct, 0) + '%)</div>' +
+    '<div class="detail">Geseran ≈ ' + fmt(grid, 1) + ' grid (1 grid ≈ 0,5 m) · bola berhenti ±0,4 m lewat lubang kalau meleset</div>';
+}
+
+/* ================================================================
+   TAB 2 — SLOPE BOLA (PATAHAN): community HWI approximation
+   HWI ≈ 0.216 * (jarak/10) yard per 1 m/s lateral wind
+   wind offset  = HWI * angin_samping * faktor_angin
+   slope offset = patahan * HWI * 0.25 * faktor_slope
+   (positive offset = ball pushed right, so aim left)
+   ================================================================ */
+function calcShot() {
+  var jarak = Math.max(0, num("s-jarak", 0));
+  var maks = Math.max(1, num("s-maks", 340));
+  var angin = Math.min(9, Math.max(-9, num("s-angin", 0)));
+  var elev = num("s-elev", 0);
+  var patah = num("s-patah", 0);
+  var calSlope = num("s-cal-slope", 1);
+  var calAngin = num("s-cal-angin", 1);
+  var calElev = num("s-cal-elev", 1.2);
+  var tile = Math.max(0.1, num("s-tile", 1));
+  var box = $("s-result");
+  if (jarak <= 0) {
+    box.innerHTML = '<div class="big">Isi jarak target dulu ya</div>';
+    return;
+  }
+  var hwi = 0.216 * (jarak / 10);
+  var windOff = hwi * angin * calAngin;
+  var slopeOff = patah * hwi * 0.25 * calSlope;
+  var totalOff = windOff + slopeOff;         // + ball pushed right
+  var aimYard = Math.abs(totalOff);
+  var aimTile = aimYard / tile;
+  var effDist = jarak + elev * calElev;
+  var powerPct = (effDist / maks) * 100;
+  var aimText;
+  if (aimTile < 0.05) {
+    aimText = 'Bidik <span class="num">lurus</span> ke target';
+  } else {
+    var side = totalOff > 0 ? "kiri" : "kanan"; // aim opposite the push
+    aimText = 'Geser bidik <span class="num">' + fmt(aimTile, 1) + ' tile ke ' + side + '</span>';
+  }
+  box.innerHTML =
+    '<div class="big">' + aimText + '</div>' +
+    '<div class="second">Power ' + fmt(powerPct, 1) + '%</div>' +
+    '<div class="detail">Geseran ≈ ' + fmt(aimYard, 1) + ' yard (angin ' + fmt(Math.abs(windOff), 1) +
+    ' + slope ' + fmt(Math.abs(slopeOff), 1) + ') · jarak efektif ' + fmt(effDist, 0) + ' yard</div>';
+}
+
+/* ---------- wiring ---------- */
+initSeg("p-arah", calcPutt);
+initSeg("p-kuat", calcPutt);
+initSeg("p-green", calcPutt);
+["p-jarak", "p-elev", "p-cal"].forEach(function (id) {
+  $(id).addEventListener("input", calcPutt);
+});
+["s-jarak", "s-maks", "s-angin", "s-elev", "s-patah",
+ "s-cal-slope", "s-cal-angin", "s-cal-elev", "s-tile"].forEach(function (id) {
+  $(id).addEventListener("input", calcShot);
+});
+
+$("p-reset").addEventListener("click", function () {
+  $("p-jarak").value = 10;
+  $("p-elev").value = 0;
+  setSeg("p-arah", 0);
+  setSeg("p-kuat", 2);
+  setSeg("p-green", 0.55);
+  calcPutt();
+});
+$("s-reset").addEventListener("click", function () {
+  $("s-jarak").value = 200;
+  $("s-maks").value = 340;
+  $("s-angin").value = 0;
+  $("s-elev").value = 0;
+  $("s-patah").value = 0;
+  calcShot();
+});
+
+calcPutt();
+calcShot();
+</script>
+</body>
+</html>
