@@ -10,8 +10,9 @@ ketuk mikrofon, bicara, lalu Mira menjawab dengan suara. Tidak perlu App Store.
   melarang aplikasi lain selalu mendengarkan. Ketuk ikon Mira, ketuk mikrofon, bicara.
 - **Butuh internet.** Otak Mira (model AI) ada di server Google, jadi tanpa
   koneksi Mira tidak bisa menjawab.
-- Suara Mira memakai suara bawaan iPhone. Belum suara Lily yang semalam —
-  itu tahap berikutnya.
+- Suara Mira sekarang memakai suara cloud yang halus (seperti Lily), bukan
+  lagi suara bawaan iPhone yang kaku. Lihat bagian "Suara cloud Mira" di
+  bawah.
 - Riwayat obrolan terakhir (20 giliran) tersimpan di HP, jadi Mira ingat
   percakapan sebelumnya di aplikasi ini.
 
@@ -72,6 +73,9 @@ untuk pemakaian pribadi.
    - Model: `gemini-2.5-flash`
    - Bahasa: Bahasa Indonesia (atau English kalau mau latihan)
    - Balasan suara: nyala
+   - Suara Mira: **Cloud — halus (seperti Lily)** (bawaan)
+   - Suara cloud: **Aoede** (atau Kore / Leda, sesuai selera)
+   - Model suara cloud: biarkan `gemini-2.5-flash-preview-tts`
 4. Ketuk **Simpan**.
 5. Ketuk tombol mikrofon besar, izinkan akses mikrofon kalau Safari bertanya,
    lalu bicara. Mira mendengarkan, berpikir, lalu menjawab dengan suara.
@@ -79,6 +83,40 @@ untuk pemakaian pribadi.
 
 Kalau segan bicara, ketik saja di kolom bawah — Mira tetap menjawab,
 dengan suara juga.
+
+## Suara cloud Mira (halus, seperti Lily)
+
+Mira sekarang bicara dengan suara cloud dari Gemini — halus dan natural,
+tidak kaku seperti suara bawaan iPhone. Kabar baiknya: **tidak perlu API
+key baru**. Suara cloud memakai API key Gemini yang sama dengan yang sudah
+kamu tempel untuk otaknya.
+
+Di Pengaturan Mira (ikon roda gigi) ada tiga pilihan baru:
+
+- **Suara Mira** — pilih **Cloud — halus (seperti Lily)** (bawaan), atau
+  **Bawaan iPhone** kalau kamu lebih suka suara lama.
+- **Suara cloud** — tiga suara perempuan untuk dicoba:
+  - **Aoede** — ringan & feminin (bawaan)
+  - **Kore** — tegas & hangat
+  - **Leda** — muda & lembut
+- **Model suara cloud** — biarkan seperti adanya
+  (`gemini-2.5-flash-preview-tts`), kecuali nanti Google mengganti namanya.
+
+Cara kerjanya: setelah Mira selesai berpikir, statusnya berubah jadi
+"Mira sedang menyiapkan suara…" sebentar, lalu dia bicara dengan suara
+cloud dan wajahnya bercahaya seperti biasa. Ketuk wajahnya untuk
+menghentikan suara di tengah jalan.
+
+**Soal kuota gratis:** suara cloud ikut memakai kuota gratis Gemini dari
+API key kamu. Untuk ngobrol santai sehari-hari itu cukup, tapi kalau
+obrolannya sangat panjang atau sangat sering, kuota harian bisa habis —
+Mira tetap menjawab dengan teks.
+
+**Kalau suara cloud gagal** (internet putus, kuota habis, key bermasalah),
+Mira **otomatis memakai suara bawaan iPhone** untuk jawaban itu, dengan
+catatan kecil di gelembung chat. Jadi Mira tidak pernah diam saja selama
+ada jawaban. Kalau kamu matikan **Balasan suara**, kedua suara sama-sama
+tidak dipakai dan Mira menjawab dengan teks saja.
 
 ## Kalau ada masalah
 
@@ -89,6 +127,13 @@ dengan suara juga.
   Atau saat Mira terbuka di Safari, ketuk ikon **aA** di bilah alamat →
   **Website Settings** → Microphone → **Allow**.
 - Kalau tetap tidak bisa, pakai kolom ketik — itu selalu jalan.
+
+**Suara Mira tiba-tiba kaku seperti suara bawaan iPhone**
+- Itu tanda suara cloud gagal dimuat dan Mira memakai suara cadangan —
+  biasanya ada catatan kecilnya di gelembung chat. Penyebabnya umumnya
+  internet putus sesaat atau kuota gratis harian habis. Coba lagi nanti,
+  atau periksa API key di Pengaturan. Pastikan juga **Suara Mira** di
+  Pengaturan masih terpilih **Cloud — halus (seperti Lily)**.
 
 **Mira menjawab dengan teks tapi tidak bersuara**
 - Periksa saklar **hening (silent switch)** di sisi iPhone — kalau iPhone
@@ -113,6 +158,7 @@ dengan suara juga.
 
 ---
 
-Selamat, Gideon. Mira sekarang tinggal di iPhone kamu. Ketuk, bicara,
-dan dia menjawab. Tahap berikutnya kalau kamu mau: suara Lily, wajah yang
-bergerak mengikuti suara, dan ingatan yang lebih panjang.
+Selamat, Gideon. Mira sekarang tinggal di iPhone kamu, dengan suara
+halus seperti Lily. Ketuk, bicara, dan dia menjawab. Tahap berikutnya
+kalau kamu mau: wajah yang bergerak mengikuti suara, dan ingatan yang
+lebih panjang.
