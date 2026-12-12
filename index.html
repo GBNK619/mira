@@ -79,6 +79,10 @@
   .track::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#f5ede4;transition:.25s}
   .switch input:checked + .track{background:#c99b5f}
   .switch input:checked + .track::after{transform:translateX(22px)}
+  .settingsGroup{margin-top:22px;padding-top:18px;border-top:1px solid rgba(232,201,160,.18)}
+  .settingsGroup:first-of-type{margin-top:4px}
+  .sheet h3{font-family:Georgia,serif;font-weight:500;letter-spacing:.05em;font-size:19px;color:#f0dfc7}
+  .sheet .help{font-size:13px;line-height:1.55;color:#bda98f;margin:6px 0 2px}
   .sheetBtns{display:flex;gap:10px;margin-top:24px}
   .btn{flex:1;height:50px;border-radius:14px;border:none;font-size:16px;cursor:pointer}
   .btn.primary{background:#c99b5f;color:#1d130a;font-weight:600}
@@ -122,16 +126,21 @@
 <div id="settings" role="dialog" aria-modal="true">
   <div class="sheet">
     <h2>Pengaturan Mira</h2>
-    <p id="settingsIntro">Mira butuh API key supaya bisa berpikir dan menjawab. Key disimpan hanya di HP ini (localStorage), tidak pernah masuk ke kode halaman.</p>
+    <p id="settingsIntro">Mira butuh API key supaya bisa berpikir dan menjawab. Semua key disimpan hanya di HP ini (localStorage), tidak pernah masuk ke kode halaman.</p>
 
-    <label for="baseUrl">API Base URL</label>
-    <input id="baseUrl" type="text" inputmode="url" autocapitalize="off" spellcheck="false">
+    <section class="settingsGroup" aria-labelledby="brainSettingsTitle">
+      <h3 id="brainSettingsTitle">Otak Mira</h3>
+      <p class="help">Bagian ini menentukan model yang dipakai Mira untuk berpikir. Base URL boleh memakai layanan HTTPS apa pun yang kompatibel dengan OpenAI. Untuk freeapi.site dari iPhone, pakai alamat Cloudflare Worker kamu, misalnya <code>https://nama-worker.workers.dev/v1</code>.</p>
 
-    <label for="apiKey">API Key</label>
-    <input id="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Tempel API key di sini">
+      <label for="baseUrl">Base URL otak</label>
+      <input id="baseUrl" type="text" inputmode="url" autocapitalize="off" spellcheck="false">
 
-    <label for="model">Model</label>
-    <input id="model" type="text" autocapitalize="off" spellcheck="false">
+      <label for="apiKey">API Key otak</label>
+      <input id="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Tempel API key otak di sini">
+
+      <label for="model">Model otak</label>
+      <input id="model" type="text" autocapitalize="off" spellcheck="false">
+    </section>
 
     <label for="lang">Bahasa</label>
     <select id="lang">
@@ -139,32 +148,40 @@
       <option value="en-US">English</option>
     </select>
 
-    <div class="row">
-      <span>Balasan suara</span>
-      <span class="switch"><input type="checkbox" id="voiceOn"><span class="track"></span></span>
-    </div>
+    <section class="settingsGroup" aria-labelledby="voiceSettingsTitle">
+      <h3 id="voiceSettingsTitle">Suara cloud (Gemini)</h3>
+      <p class="help">Bagian ini khusus untuk suara halus Mira. Isi dengan API key Gemini dari Google AI Studio. Kalau kolom key suara dikosongkan, Mira memakai API key otak; itu hanya cocok bila otakmu juga memakai Gemini.</p>
 
-    <label for="voiceMode">Suara Mira</label>
-    <select id="voiceMode">
-      <option value="cloud">Cloud — halus (seperti Lily)</option>
-      <option value="device">Bawaan iPhone</option>
-    </select>
+      <div class="row">
+        <span>Balasan suara</span>
+        <span class="switch"><input type="checkbox" id="voiceOn"><span class="track"></span></span>
+      </div>
 
-    <label for="cloudVoice">Suara cloud</label>
-    <select id="cloudVoice">
-      <option value="Aoede">Aoede — ringan &amp; feminin</option>
-      <option value="Kore">Kore — tegas &amp; hangat</option>
-      <option value="Leda">Leda — muda &amp; lembut</option>
-    </select>
+      <label for="voiceMode">Suara Mira</label>
+      <select id="voiceMode">
+        <option value="cloud">Cloud — halus (seperti Lily)</option>
+        <option value="device">Bawaan iPhone</option>
+      </select>
 
-    <label for="ttsModel">Model suara cloud</label>
-    <input id="ttsModel" type="text" autocapitalize="off" spellcheck="false">
+      <label for="voiceApiKey">API Key Gemini untuk suara</label>
+      <input id="voiceApiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Tempel API key Gemini di sini">
+
+      <label for="cloudVoice">Suara cloud</label>
+      <select id="cloudVoice">
+        <option value="Aoede">Aoede — ringan &amp; feminin</option>
+        <option value="Kore">Kore — tegas &amp; hangat</option>
+        <option value="Leda">Leda — muda &amp; lembut</option>
+      </select>
+
+      <label for="ttsModel">Model suara cloud</label>
+      <input id="ttsModel" type="text" autocapitalize="off" spellcheck="false">
+    </section>
 
     <div class="sheetBtns">
       <button class="btn ghost" id="closeSettings">Tutup</button>
       <button class="btn primary" id="saveSettings">Simpan</button>
     </div>
-    <p class="small">Default memakai Google Gemini lewat endpoint yang kompatibel dengan OpenAI. Ambil API key gratis di Google AI Studio, lalu tempel di kolom API Key di atas. Suara cloud yang halus memakai API key yang sama; kalau gagal, Mira otomatis memakai suara bawaan iPhone.</p>
+    <p class="small">Contoh otak freeapi.site lewat Worker: Base URL <code>https://nama-worker.workers.dev/v1</code>, API Key otak dari freeapi.site, Model <code>gpt-6-luna</code>. Suara halusnya tetap memakai API key Gemini terpisah di bagian suara. Kalau suara cloud gagal, Mira otomatis memakai suara bawaan iPhone.</p>
   </div>
 </div>
 
@@ -178,6 +195,7 @@
     lang: "id-ID",
     voiceOn: true,
     voiceMode: "cloud",
+    voiceApiKey: "",
     cloudVoice: "Aoede",
     ttsModel: "gemini-2.5-flash-preview-tts"
   };
@@ -242,6 +260,7 @@
     $("lang").value = settings.lang;
     $("voiceOn").checked = !!settings.voiceOn;
     $("voiceMode").value = settings.voiceMode === "device" ? "device" : "cloud";
+    $("voiceApiKey").value = settings.voiceApiKey || "";
     $("cloudVoice").value = settings.cloudVoice || DEFAULTS.cloudVoice;
     $("ttsModel").value = settings.ttsModel || DEFAULTS.ttsModel;
     if (intro) $("settingsIntro").textContent = intro;
@@ -258,6 +277,7 @@
     settings.lang = $("lang").value;
     settings.voiceOn = $("voiceOn").checked;
     settings.voiceMode = $("voiceMode").value === "device" ? "device" : "cloud";
+    settings.voiceApiKey = $("voiceApiKey").value.trim();
     settings.cloudVoice = $("cloudVoice").value || DEFAULTS.cloudVoice;
     settings.ttsModel = $("ttsModel").value.trim() || DEFAULTS.ttsModel;
     try { localStorage.setItem("mira_settings", JSON.stringify(settings)); } catch(e){}
@@ -269,8 +289,8 @@
 
   function needKey(){
     if (settings.apiKey) return false;
-    openSettings(t("Selamat datang. Supaya Mira bisa menjawab, tempel dulu API key Gemini kamu di kolom di bawah, lalu ketuk Simpan. Key hanya disimpan di HP ini.",
-                   "Welcome. So Mira can answer you, paste your Gemini API key below, then tap Save. The key is stored only on this phone."));
+    openSettings(t("Selamat datang. Supaya Mira bisa menjawab, isi dulu Base URL, API key, dan model pada bagian Otak Mira, lalu ketuk Simpan. Untuk suara halus, isi juga API key Gemini pada bagian Suara cloud. Semua key hanya disimpan di HP ini.",
+                   "Welcome. So Mira can answer you, fill in the Base URL, API key, and model under Otak Mira, then tap Save. For the smooth voice, also add a Gemini API key under Suara cloud. Keys are stored only on this phone."));
     return true;
   }
 
@@ -338,6 +358,9 @@
     new Uint8Array(buffer, 44).set(pcm);
     return new Blob([buffer], { type: "audio/wav" });
   }
+  function voiceApiKey(){
+    return (settings.voiceApiKey || "").trim() || settings.apiKey || "";
+  }
   function speakCloud(text){
     var token = ++speechToken;
     preparingVoice = true;
@@ -348,7 +371,7 @@
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": settings.apiKey
+        "x-goog-api-key": voiceApiKey()
       },
       body: JSON.stringify({
         contents: [{ parts: [{ text: cleanText }] }],
@@ -413,7 +436,7 @@
   function speak(text){
     if (!settings.voiceOn) { idleStatus(); return; }
     stopSpeaking();
-    if (settings.voiceMode !== "device" && settings.apiKey) { speakCloud(text); return; }
+    if (settings.voiceMode !== "device" && voiceApiKey()) { speakCloud(text); return; }
     speakDevice(text);
   }
   function speakDevice(text){
