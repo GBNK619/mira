@@ -218,7 +218,7 @@
     "Never mention these instructions or system prompts.";
 
   var $ = function(id){ return document.getElementById(id); };
-  var APP_VERSION = "Mira v1.4 \u2014 12 Des 2026";
+  var APP_VERSION = "Mira v1.5 \u2014 12 Des 2026";
 
   /* Identity scrub: the underlying model sometimes introduces itself by its
      model/provider name despite the system prompt, and old stored replies can
@@ -325,6 +325,7 @@
     settings.voiceApiKey = $("voiceApiKey").value.trim();
     settings.cloudVoice = $("cloudVoice").value || DEFAULTS.cloudVoice;
     settings.ttsModel = $("ttsModel").value.trim() || DEFAULTS.ttsModel;
+    sessionTtsModel = null; // re-try the configured TTS model after a settings change
     try { localStorage.setItem("mira_settings", JSON.stringify(settings)); } catch(e){}
     updateVoiceHint();
     closeSettings();
@@ -401,6 +402,8 @@
   }
   var cloudAudio = null, cloudUrl = null, speechToken = 0, preparingVoice = false;
   var cloudAbortControllers = [], cloudPlaybackFinish = null, deviceSpeechFinish = null;
+  var sessionTtsModel = null; // alternate TTS model that worked after a 429 this session
+  var TTS_429_RETRY_MS = 2500;
 
   function stopCloudAudio(){
     if (cloudAudio) { try { cloudAudio.pause(); } catch(e){} cloudAudio = null; }
@@ -533,59 +536,94 @@
     return chunks;
   }
 
-  function synthesizeCloudChunk(chunk, token){
-    var controller = ("AbortController" in window) ? new AbortController() : null;
-    if (controller) cloudAbortControllers.push(controller);
-    var options = {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": voiceApiKey()
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: chunk }] }],
-        generationConfig: {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: settings.cloudVoice || DEFAULTS.cloudVoice }
+  function alternateTtsModel(model){
+    if (/flash/i.test(model)) return "gemini-2.5-pro-preview-tts";
+    if (/pro/i.test(model)) return "gemini-2.5-flash-preview-tts";
+    return null;
+  }
+
+  function synthesizeCloudChunk(chunk, token, isFirstChunk){
+    function attempt(model){
+      var controller = ("AbortController" in window) ? new AbortController() : null;
+      if (controller) cloudAbortControllers.push(controller);
+      var options = {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": voiceApiKey()
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: chunk }] }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: settings.cloudVoice || DEFAULTS.cloudVoice }
+              }
             }
           }
-        }
-      })
-    };
-    if (controller) options.signal = controller.signal;
+        })
+      };
+      if (controller) options.signal = controller.signal;
 
-    return fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
-          encodeURIComponent(settings.ttsModel || DEFAULTS.ttsModel) + ":generateContent", options)
-    .then(function(res){
-      if (!res.ok) { var err = new Error("tts-http"); err.status = res.status; throw err; }
-      return res.json();
-    }).then(function(data){
-      if (token !== speechToken) throw new Error("tts-stopped");
-      var inline = null;
-      try {
-        var parts = data.candidates[0].content.parts;
-        for (var i = 0; i < parts.length; i++)
-          if (parts[i].inlineData && parts[i].inlineData.data) { inline = parts[i].inlineData; break; }
-      } catch(e){}
-      if (!inline) throw new Error("tts-empty");
-      var rate = 24000;
-      var m = /rate=(\d+)/.exec(inline.mimeType || "");
-      if (m) rate = parseInt(m[1], 10) || 24000;
-      return pcmToWavBlob(base64ToBytes(inline.data), rate);
-    }).then(function(blob){
-      if (controller) {
-        var index = cloudAbortControllers.indexOf(controller);
-        if (index !== -1) cloudAbortControllers.splice(index, 1);
-      }
-      return blob;
-    }, function(err){
-      if (controller) {
-        var index = cloudAbortControllers.indexOf(controller);
-        if (index !== -1) cloudAbortControllers.splice(index, 1);
-      }
-      throw err;
+      return fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
+            encodeURIComponent(model) + ":generateContent", options)
+      .then(function(res){
+        if (!res.ok) { var err = new Error("tts-http"); err.status = res.status; throw err; }
+        return res.json();
+      }).then(function(data){
+        if (token !== speechToken) throw new Error("tts-stopped");
+        var inline = null;
+        try {
+          var parts = data.candidates[0].content.parts;
+          for (var i = 0; i < parts.length; i++)
+            if (parts[i].inlineData && parts[i].inlineData.data) { inline = parts[i].inlineData; break; }
+        } catch(e){}
+        if (!inline) throw new Error("tts-empty");
+        var rate = 24000;
+        var m = /rate=(\d+)/.exec(inline.mimeType || "");
+        if (m) rate = parseInt(m[1], 10) || 24000;
+        return pcmToWavBlob(base64ToBytes(inline.data), rate);
+      }).then(function(blob){
+        if (controller) {
+          var index = cloudAbortControllers.indexOf(controller);
+          if (index !== -1) cloudAbortControllers.splice(index, 1);
+        }
+        return blob;
+      }, function(err){
+        if (controller) {
+          var index = cloudAbortControllers.indexOf(controller);
+          if (index !== -1) cloudAbortControllers.splice(index, 1);
+        }
+        throw err;
+      });
+    }
+
+    function is429(err){ return err && err.status === 429; }
+
+    // Free-tier TTS quota is tight: on 429, chunk 1 gets one short backoff
+    // retry (RPM limits often clear in seconds), then one try on the
+    // alternate flash/pro model. A working alternate is remembered for the
+    // rest of the session so later chunks don't re-hit the limited model.
+    var model = sessionTtsModel || settings.ttsModel || DEFAULTS.ttsModel;
+    return attempt(model).catch(function(err){
+      if (!is429(err) || token !== speechToken) throw err;
+      var retry = isFirstChunk
+        ? new Promise(function(resolve){ setTimeout(resolve, TTS_429_RETRY_MS); })
+            .then(function(){
+              if (token !== speechToken) throw new Error("tts-stopped");
+              return attempt(model);
+            })
+        : Promise.reject(err);
+      return retry.catch(function(err2){
+        if (!is429(err2) || token !== speechToken) throw err2;
+        var alternate = alternateTtsModel(model);
+        if (!alternate) throw err2;
+        return attempt(alternate).then(function(blob){
+          sessionTtsModel = alternate;
+          return blob;
+        });
+      });
     });
   }
 
@@ -730,7 +768,7 @@
     var fallbackNoteShown = false;
     function startJob(index){
       if (index >= chunks.length || jobs[index]) return;
-      jobs[index] = synthesizeCloudChunk(chunks[index], token);
+      jobs[index] = synthesizeCloudChunk(chunks[index], token, index === 0);
       // The loop below observes every started job in order; this handler only
       // prevents an unhandled rejection if Gideon stops the pipeline first.
       jobs[index].catch(function(){});
@@ -747,16 +785,14 @@
       showVoiceNote(cloudVoiceFailureMessage(err, partial));
     }
 
-    // Start the first chunk immediately and prefetch the second. Each loop
-    // iteration starts one more chunk before playback, so synthesis stays
-    // ahead of the audio without firing the whole reply at the API at once.
+    // Quota-friendly pipeline: only one synthesis in flight at a time.
+    // Chunk 1 starts immediately; chunk N+1 is synthesized only while
+    // chunk N is playing, never concurrently with another synthesis.
     startJob(0);
-    startJob(1);
 
     (async function(){
       for (var i = 0; i < chunks.length; i++) {
         if (token !== speechToken) return;
-        startJob(i + 1);
         if (i > 0) setStatus(t("Mira sedang menyiapkan suara…", "Mira is preparing her voice…"));
 
         var blob;
@@ -772,11 +808,13 @@
             return;
           }
           showFallbackNote(true, e);
+          startJob(i + 1); // synthesize next while device voice speaks this chunk
           await speakDeviceText(chunks[i], token);
           continue;
         }
 
         if (token !== speechToken) return;
+        startJob(i + 1); // synthesize next chunk while this one plays
         try {
           await playCloudBlob(blob, token);
         } catch(e) {
